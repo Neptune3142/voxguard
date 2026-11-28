@@ -1,0 +1,21 @@
+node_modules
+dist
+data
+.env
+services/inference/.venv
+__pycache__
+*.log
+demo/media
+
+# local ML data & artefacts
+services/inference/data/
+services/inference/calibration/*.json
+services/inference/reports/
+services/inference/models/
+
+# personal recordings / local stashes
+services/inference/data-stash/
+*.m4a
+*.wav
+*.mp3
+.DS_Store

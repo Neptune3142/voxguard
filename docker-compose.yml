@@ -1,0 +1,22 @@
+# Sketch deployment: app + inference. Metasploit is deliberately NOT bundled: run assessments with the
+# read-only adapter in a separate, isolated worker image if you need it (see ARCHITECTURE.md).
+services:
+  inference:
+    build: ./services/inference
+    environment: { ION_INFERENCE_TOKEN: "${INFERENCE_TOKEN:-}" }
+    volumes: ["../deepfake-audio-detector/model:/models:ro"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    expose: ["8001"]
+  ion:
+    build: .
+    ports: ["4000:4000"]
+    env_file: .env
+    environment: { INFERENCE_URL: "http://inference:8001", DATA_DIR: /data }
+    volumes: ["ion-data:/data"]
+    cap_drop: [ALL]
+    cap_add: [NET_RAW]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [inference]
+volumes: { ion-data: {} }

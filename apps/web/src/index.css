@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+html, body, #root { height: 100%; }
+body {
+  @apply bg-ink-950 text-slate-200 font-sans antialiased;
+  background-image:
+    radial-gradient(1200px 700px at 8% -10%, rgba(79,140,255,.16), transparent 60%),
+    radial-gradient(900px 600px at 100% 10%, rgba(155,123,255,.13), transparent 55%),
+    radial-gradient(900px 700px at 60% 120%, rgba(56,214,245,.09), transparent 60%);
+  background-attachment: fixed;
+}
+::selection { background: rgba(79,140,255,.4); }
+* { scrollbar-width: thin; scrollbar-color: rgba(148,163,184,.25) transparent; }
+
+@layer components {
+  /* Glass design tokens: translucent fill, blur, soft border, top-edge light reflection */
+  /* min-w-0: grid/flex children must be allowed to shrink or long titles force page-wide overflow on mobile */
+  .glass { @apply min-w-0 relative rounded-2xl border border-white/10 bg-white/[0.045] shadow-glass backdrop-blur-xl; }
+  .glass::before { content: ''; @apply pointer-events-none absolute inset-0 rounded-2xl; background: linear-gradient(135deg, rgba(255,255,255,.07), transparent 38%); }
+  .glass-strong { @apply rounded-2xl border border-white/15 bg-ink-800/80 shadow-glass backdrop-blur-2xl; }
+  .glass-hover { @apply transition duration-200 hover:border-white/20 hover:bg-white/[0.07]; }
+  .field { @apply w-full rounded-xl border border-white/10 bg-ink-900/60 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-brand/70 focus:ring-2 focus:ring-brand/20; }
+  .label { @apply mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition duration-150 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60; }
+  .btn-primary { @apply btn bg-gradient-to-b from-brand to-[#3b6fe0] text-white shadow-glow hover:brightness-110; }
+  .btn-ghost { @apply btn border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10; }
+  .btn-danger { @apply btn border border-redx/40 bg-redx/10 text-redx hover:bg-redx/20; }
+  .th { @apply px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400; }
+  .td { @apply px-4 py-3 text-sm; }
+  .kbd { @apply rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-slate-300; }
+}
+
+.ambient { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.ambient i { position: absolute; border-radius: 9999px; filter: blur(90px); opacity: .35; animation: float 24s ease-in-out infinite; }
+.ambient i:nth-child(1) { width: 420px; height: 420px; background: #2c5cd6; left: -80px; top: 30%; }
+.ambient i:nth-child(2) { width: 360px; height: 360px; background: #6f4cff; right: -60px; top: -60px; animation-delay: -8s; }
+.ambient i:nth-child(3) { width: 300px; height: 300px; background: #16a3c4; right: 25%; bottom: -100px; animation-delay: -15s; }
+@media (prefers-reduced-motion: reduce) { .ambient i, .animate-rise, .animate-float { animation: none !important; } * { transition-duration: .01ms !important; } }
+
+.skeleton { position: relative; overflow: hidden; @apply rounded-lg bg-white/5; }
+.skeleton::after { content: ''; position: absolute; inset: 0; transform: translateX(-100%); background: linear-gradient(90deg, transparent, rgba(255,255,255,.08), transparent); animation: shimmer 1.4s infinite; }
+.scanline { background: repeating-linear-gradient(90deg, rgba(79,140,255,.0) 0 8px, rgba(79,140,255,.35) 8px 16px); background-size: 32px 100%; animation: slide 1s linear infinite; }
+@keyframes slide { to { background-position: 32px 0; } }

@@ -1,0 +1,27 @@
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Building2, FileAudio, Globe, Network, Plus, Trash2, Boxes } from 'lucide-react';
+import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { ago, bytes } from '../lib/format';
+import { Badge, Button, DemoBadge, Empty, ErrorNote, Glass, PageHeader, Skeleton, Tabs } from '../components/ui';
+
+export function Assets() {
+  const { canWrite } = useAuth(); const qc = useQueryClient(); const [tab, setTab] = useState<'assets' | 'media' | 'orgs'>('assets'); const [f, setF] = useState({ type: 'domain', value: '', label: '' });
+  const q = useQuery({ queryKey: ['assets'], queryFn: () => api('/assets') });
+  const add = useMutation({ mutationFn: () => api('/assets', { body: { ...f, label: f.label || undefined } }), onSuccess: () => { setF({ ...f, value: '', label: '' }); qc.invalidateQueries({ queryKey: ['assets'] }); } });
+  const del = useMutation({ mutationFn: (id: string) => api(`/assets/${id}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['assets'] }) });
+  const d = q.data; const icon = (t: string) => t === 'ip' ? <Network size={15} /> : t === 'organisation' ? <Building2 size={15} /> : <Globe size={15} />;
+  return (
+    <>
+      <PageHeader title="Asset Management" sub="Domains, websites, IPs, organisations and uploaded media known to ION. Registering an asset does not authorise testing it — each assessment needs its own declaration." />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'assets', label: 'Domains, sites & IPs', count: d?.assets.length }, { id: 'media', label: 'Uploaded media', count: d?.media.length }, { id: 'orgs', label: 'Organisations', count: d?.organisations.length }]} />
+      {tab === 'assets' && <>
+        {canWrite && <Glass className="mb-5 p-5"><form onSubmit={(e) => { e.preventDefault(); add.mutate(); }} className="flex flex-wrap gap-2"><select aria-label="Type" className="field !w-auto" value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}><option value="domain">Domain</option><option value="website">Website</option><option value="ip">IP</option><option value="organisation">Organisation</option></select><input aria-label="Value" required className="field min-w-[220px] flex-1 font-mono" placeholder="example.com" value={f.value} onChange={(e) => setF({ ...f, value: e.target.value })} /><input aria-label="Label" className="field min-w-[160px] flex-1" placeholder="Label (optional)" value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /><Button type="submit" loading={add.isPending}><Plus size={16} />Add</Button></form><div className="mt-2"><ErrorNote error={add.error} /></div></Glass>}
+        <Glass className="overflow-hidden">{q.isLoading ? <div className="p-6"><Skeleton className="h-24" /></div> : d.assets.length === 0 ? <Empty icon={<Boxes size={26} />} title="No assets" body="Assets are added when you plan an assessment, or register them here." /> : <table className="w-full"><thead className="border-b border-white/10"><tr><th className="th">Asset</th><th className="th">Type</th><th className="th">Assessments</th><th className="th hidden sm:table-cell">Investigations</th><th className="th" /></tr></thead><tbody>{d.assets.map((a: any) => <tr key={a.id} className="border-b border-white/5 last:border-0"><td className="td"><div className="flex items-center gap-2 font-mono text-white"><span className="text-slate-500">{icon(a.type)}</span>{a.value}{a.isDemo && <DemoBadge />}</div>{a.label && <div className="ml-6 text-xs text-slate-500">{a.label}</div>}</td><td className="td"><Badge>{a.type}</Badge></td><td className="td tabular-nums text-slate-300">{a.assessments}</td><td className="td hidden tabular-nums text-slate-300 sm:table-cell">{a.investigations}</td><td className="td text-right">{canWrite && <button aria-label={`Delete ${a.value}`} className="text-slate-500 hover:text-redx" onClick={() => del.mutate(a.id)}><Trash2 size={15} /></button>}</td></tr>)}</tbody></table>}</Glass></>}
+      {tab === 'media' && <Glass className="overflow-hidden">{!d ? <Skeleton className="h-24" /> : d.media.length === 0 ? <Empty icon={<FileAudio size={26} />} title="No media" body="Uploaded MP4 files appear here with their SHA-256 for evidence integrity." action={<Link className="btn-ghost" to="/audio">Upload audio</Link>} /> : <table className="w-full"><thead className="border-b border-white/10"><tr><th className="th">File</th><th className="th">SHA-256</th><th className="th">Size</th><th className="th">Uploaded</th></tr></thead><tbody>{d.media.map((m: any) => <tr key={m.id} className="border-b border-white/5 last:border-0"><td className="td text-white">{m.name}{m.isDemo && <span className="ml-2"><DemoBadge /></span>}</td><td className="td font-mono text-xs text-slate-400">{m.sha256.slice(0, 16)}…</td><td className="td text-slate-300">{bytes(m.sizeBytes)}</td><td className="td text-slate-400">{ago(m.createdAt)}</td></tr>)}</tbody></table>}</Glass>}
+      {tab === 'orgs' && <Glass className="p-5">{(d?.organisations ?? []).map((o: any) => <div key={o.id} className="flex items-center gap-3 rounded-xl border border-white/10 p-4"><Building2 className="text-brand-soft" /><div><div className="font-medium text-white">{o.name}</div><div className="text-xs text-slate-500">Your organisation · all data in ION is isolated per organisation</div></div></div>)}</Glass>}
+    </>
+  );
+}
