@@ -144,6 +144,9 @@ export function extractFeatures(all: Float32Array, sr: number, maxSeconds: numbe
       if (Math.abs(a - b) > 12) splice.push({ time: speech[i].start, score: +clamp01((Math.abs(a - b) - 12) / 18).toFixed(2), reason: `Background noise floor changes by ${Math.abs(a - b).toFixed(0)} dB across a pause` });
     }
   }
+  // speaker / recording-channel change points: long-term voice+channel statistics (mean MFCC) on 1 s windows either side of each position.
+  // Cutting two different recordings together leaves a sharp, sustained shift that single continuous recordings do not have.
+  for (const cp of changePoints(mf, voicedIdx.map((i) => fs(i)))) splice.push({ time: +cp.time.toFixed(2), score: cp.score, reason: `Voice/recording characteristics shift abruptly here (${cp.d.toFixed(1)}\u00d7 the usual variation) — consistent with two different recordings joined, or a different speaker starting` });
   splice.sort((a, b) => a.time - b.time);
 
   const signals: Signal[] = [
@@ -164,4 +167,43 @@ export function extractFeatures(all: Float32Array, sr: number, maxSeconds: numbe
     waveform: wf, spectrogram: { rows, cols, data: spec, maxHz }, mfccMean, speech, speechSec: +speechSec.toFixed(2),
     splice, signals, heuristicScore: +heuristicScore.toFixed(3), noiseFloorDb,
   };
+}
+
+
+/** minStat chosen on 59 synthetic cross-recording joins vs 79 untouched clips: catches ~64% of joins, 0/79 false alarms. Joins of the SAME recording/speaker are not detectable this way. */
+export const CHANGE_POINT = { windowSec: 1.0, minStat: 4.4, minRatio: 1.0, minGapSec: 1.5 };
+
+/** Per-position shift statistic: distance between the mean MFCCs of the 1 s windows either side, in units of the windows' own within-window spread (a multi-coefficient t-statistic). */
+export function changeProfile(mf: ArrayLike<number>[], times: number[]): { time: number; s: number; n: number }[] {
+  const N = mf.length; if (N < 40) return [];
+  const hop = Math.max(1e-3, percentile(times.slice(1).map((t, i) => t - times[i]).filter((x) => x > 0 && x < 0.05), 0.5) || 0.012);
+  const W = Math.max(20, Math.round(CHANGE_POINT.windowSec / hop)); if (N < 2 * W + 5) return [];
+  const C = 12, P1: number[][] = [], P2: number[][] = [];
+  for (let c = 0; c < C; c++) { const a = new Array(N + 1).fill(0), b = new Array(N + 1).fill(0); for (let n = 0; n < N; n++) { const v = mf[n][c + 1]; a[n + 1] = a[n] + v; b[n + 1] = b[n] + v * v; } P1.push(a); P2.push(b); }
+  const out: { time: number; s: number; n: number }[] = [];
+  for (let n = W; n <= N - W; n++) {
+    if (times[n + W - 1] - times[n - W] > 4 * CHANGE_POINT.windowSec + 1) continue;   // windows must be close in time, not stitched across long silences
+    let sum = 0;
+    for (let c = 0; c < C; c++) {
+      const ml = (P1[c][n] - P1[c][n - W]) / W, mr = (P1[c][n + W] - P1[c][n]) / W;
+      const vl = (P2[c][n] - P2[c][n - W]) / W - ml * ml, vr = (P2[c][n + W] - P2[c][n]) / W - mr * mr;
+      sum += (ml - mr) ** 2 / (((vl + vr) / 2) + 1e-6);
+    }
+    out.push({ time: times[n], s: Math.sqrt(sum), n });
+  }
+  return out;
+}
+
+/** Peaks of the shift statistic that are both large in absolute terms and well above the clip's own baseline. */
+export function changePoints(mf: ArrayLike<number>[], times: number[]): { time: number; score: number; d: number }[] {
+  const prof = changeProfile(mf, times); if (prof.length < 10) return [];
+  const med = percentile(prof.map((p) => p.s), 0.5) || 1e-6; const out: { time: number; score: number; d: number }[] = [];
+  const W = Math.max(20, Math.round(CHANGE_POINT.windowSec / Math.max(1e-3, percentile(times.slice(1).map((t, i) => t - times[i]).filter((x) => x > 0 && x < 0.05), 0.5) || 0.012)));
+  for (const p of prof) {
+    if (p.s < CHANGE_POINT.minStat || p.s / med < CHANGE_POINT.minRatio) continue;
+    if (prof.some((q) => Math.abs(q.n - p.n) <= W && q.s > p.s)) continue;                                  // local maximum only
+    if (out.length && p.time - out[out.length - 1].time <= CHANGE_POINT.minGapSec) continue;
+    out.push({ time: p.time, d: p.s / med, score: Math.min(1, +(0.6 + (p.s - CHANGE_POINT.minStat) / 8).toFixed(2)) });
+  }
+  return out;
 }

@@ -19,3 +19,4 @@ services/inference/data-stash/
 *.wav
 *.mp3
 .DS_Store
+.feature_cache/

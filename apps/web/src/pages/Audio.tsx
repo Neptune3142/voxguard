@@ -11,6 +11,7 @@ import { Badge, Button, DemoBadge, Empty, ErrorNote, Glass, PageHeader, RiskMete
 import { Spectrogram, Waveform } from '../components/AudioViz';
 import { MicRecorder } from '../components/MicRecorder';
 import { VerdictBanner } from '../components/VerdictBanner';
+import { DemoPlayer } from '../components/DemoPlayer';
 
 export function AudioList() {
   const { canWrite } = useAuth(); const nav = useNavigate(); const qc = useQueryClient(); const input = useRef<HTMLInputElement>(null);
@@ -25,6 +26,7 @@ export function AudioList() {
   return (
     <>
       <PageHeader title="Audio Intelligence" sub="Record from your microphone or upload a recording (MP4, M4A, WAV, MP3…). ION runs forensic analysis and a pretrained AI-speech model, then explains what it found — and what it can't conclude." />
+      {canWrite && <DemoPlayer />}
       {canWrite && (
         <Glass className="mb-6 p-5 animate-rise">
           <div className="mb-4 inline-flex rounded-xl border border-white/10 bg-white/[0.03] p-1" role="tablist">{(['mic', 'file'] as const).map((m) => <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)} className={clsx('rounded-lg px-4 py-1.5 text-sm font-medium transition', mode === m ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-slate-200')}>{m === 'mic' ? 'Record microphone' : 'Upload file'}</button>)}</div>
@@ -57,7 +59,7 @@ function VerdictBadge({ a }: { a: any }) {
   if (a.status === 'failed') return <Badge tone="red">Failed</Badge>;
   if (a.status !== 'completed') return <Badge tone="blue"><Loader2 size={11} className="animate-spin" />{a.status}</Badge>;
   const ans = answerOf(a.isAi);
-  return <span className="inline-flex items-center gap-1.5"><Badge tone={ans.tone}>{ans.label}{a.aiScore != null ? ` · ${Math.round(a.aiScore * 100)}%` : ''}</Badge>{a.verdict === 'manipulation_suspected' && <Badge tone="amber">Edited?</Badge>}</span>;
+  return <span className="inline-flex items-center gap-1.5"><Badge tone={ans.tone}>{ans.label}{a.aiScore != null ? ` · ${Math.round(a.aiScore * 100)}%` : ''}</Badge>{a.verdict === 'manipulation_suspected' && <Badge tone="red">Edited{a.editFlagScore != null ? ` · ${Math.round(a.editFlagScore * 100)}%` : ''}</Badge>}</span>;
 }
 
 const StageIcon = ({ s }: { s: string }) => s === 'completed' ? <CheckCircle2 size={16} className="text-greenx" /> : s === 'running' ? <Loader2 size={16} className="animate-spin text-brand-soft" /> : s === 'failed' ? <XCircle size={16} className="text-redx" /> : s === 'skipped' ? <SkipForward size={16} className="text-amberx" /> : <CircleDashed size={16} className="text-slate-600" />;
@@ -85,7 +87,7 @@ export function AudioDetail() {
       </Glass>
 
       {done && c && f && <>
-        <VerdictBanner d={{ isAi: c.isAi ?? null, borderline: !!c.borderline, verdict: c.verdict, aiScore: c.aiScore ?? c.aiProbability ?? c.modelScore, aiThreshold: c.aiThreshold ?? 0.6, calibrated: c.aiProbability != null, reliability: c.modelReliability, modelAvailable: !!a.models?.[0]?.available, spliceCount: f.splice.length }} />
+        <VerdictBanner d={{ isAi: c.isAi ?? null, borderline: !!c.borderline, verdict: c.verdict, aiScore: c.aiScore ?? c.aiProbability ?? c.modelScore, aiThreshold: c.aiThreshold ?? 0.6, calibrated: c.aiProbability != null, reliability: c.modelReliability, modelAvailable: !!a.models?.[0]?.available, spliceCount: f.splice.length, edited: !!c.edited, editFlagScore: c.editFlagScore ?? null }} />
         <div className="grid gap-5 lg:grid-cols-3">
           <Glass className="flex flex-col items-center p-6 animate-rise"><RiskMeter value={c.riskScore} /><div className="mt-4 text-center"><Badge tone={v!.tone}>{c.verdictLabel}</Badge><p className="mt-3 text-xs leading-relaxed text-slate-400">Combined screening indicator from model + forensic signals. <b className="text-slate-300">Not</b> a probability that the audio is fraudulent.</p></div></Glass>
           <Glass className="p-6 lg:col-span-2 animate-rise">

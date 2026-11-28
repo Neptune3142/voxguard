@@ -65,13 +65,22 @@ class KerasMelCnn:
         self.model_path = _active_model()
         self.bandlimit_hz = model_meta(self.model_path).get("bandlimit_hz")
 
+    whisper = None
+
     def load(self):
         if self.model is not None or self.error:
             return
         try:
-            self.model = load_model(self.model_path)
-            if self.model_path.parent.name.startswith("run-"):
-                self.version = f"fine-tuned ({self.model_path.parent.name})"
+            if self.model_path.suffix == ".npz":    # Whisper-encoder features + linear classifier (ml/whisper_serve.py)
+                from ml.whisper_serve import WhisperDetector
+                self.whisper = WhisperDetector(self.model_path)
+                self.model = self.whisper
+                self.version = f"Whisper detector ({self.model_path.parent.name})"
+            else:
+                self.whisper = None
+                self.model = load_model(self.model_path)
+                if self.model_path.parent.name.startswith("run-"):
+                    self.version = f"fine-tuned ({self.model_path.parent.name})"
             self.model_sha = sha256_file(self.model_path)
             self.calibrator, self.cal_info = load_calibration(CAL_PATH, self.model_sha)
         except Exception as e:  # report, never fake
@@ -79,7 +88,7 @@ class KerasMelCnn:
 
     def reload_model(self):
         """Hot-swap to whatever models/active.json (or ION_KERAS_MODEL) now points at, including its preprocessing and calibration."""
-        self.model = None; self.error = None; self.calibrator = None; self.cal_info = None; self.version = self.base_version
+        self.model = None; self.whisper = None; self.error = None; self.calibrator = None; self.cal_info = None; self.version = self.base_version
         self.model_path = _active_model(); self.bandlimit_hz = model_meta(self.model_path).get("bandlimit_hz")
         self.load()
 
@@ -94,22 +103,38 @@ class KerasMelCnn:
 
     def status(self):
         self.load()
-        notes = self.base_notes + (" Output is a softmax score." if not self.calibrated else " Scores are mapped to probabilities by a calibrator validated on held-out groups; valid for audio similar to the calibration data only.")
-        return {"id": self.id, "name": self.name, "version": self.version, "available": self.model is not None, "calibrated": self.calibrated,
+        base = self.base_notes
+        if self.whisper is not None:
+            m = self.whisper.meta
+            base = (f"Frozen OpenAI Whisper ({m['whisper_model']}) encoder features + a linear classifier trained on {m['train']['human']} human and {m['train']['ai']} AI clips "
+                    f"(modern neural TTS incl. ElevenLabs, Polly, Kokoro, Hume, Speechify; plus older TTS). Cross-validated on unseen speakers/generators: "
+                    f"AUC {m['cv']['auc']:.2f}. Reliability on generators or recording setups outside that data is unvalidated.")
+        notes = base + (" Output is a model score, not a probability." if not self.calibrated else " Scores are mapped to probabilities by a calibrator validated on held-out groups; valid for audio similar to the calibration data only.")
+        return {"id": self.id, "name": ("Whisper-feature AI-voice detector" if self.whisper is not None else self.name), "version": self.version, "available": self.model is not None, "calibrated": self.calibrated,
                 "calibration": self.cal_info, "error": self.error, "notes": notes}
 
     def predict(self, wav_path: str):
         self.load()
         if self.model is None:
             raise RuntimeError(self.error or "model unavailable")
-        audio, _ = librosa.load(wav_path, sr=SR, mono=True)
-        if len(audio) < SR:
-            raise ValueError("audio shorter than 1 second")
-        w = windows(audio, bandlimit_hz=self.bandlimit_hz)
-        if not w:
-            raise ValueError("no non-silent audio windows to analyse")
-        p_ai = predict_p_ai(self.model, [m for _, _, m in w])
-        segs = [{"start": round(a, 2), "end": round(b, 2), "p_ai": float(p), "p_human": float(1 - p)} for (a, b, _), p in zip(w, p_ai)]
+        if self.whisper is not None:
+            audio16, _ = librosa.load(wav_path, sr=16000, mono=True)
+            if len(audio16) < 16000:
+                raise ValueError("audio shorter than 1 second")
+            ws = self.whisper.predict_segments(audio16)
+            if not ws:
+                raise ValueError("no non-silent audio windows to analyse")
+            p_ai = np.array([p for _, _, p in ws])
+            segs = [{"start": round(a, 2), "end": round(b, 2), "p_ai": float(p), "p_human": float(1 - p)} for (a, b, _), p in zip(ws, p_ai)]
+        else:
+            audio, _ = librosa.load(wav_path, sr=SR, mono=True)
+            if len(audio) < SR:
+                raise ValueError("audio shorter than 1 second")
+            w = windows(audio, bandlimit_hz=self.bandlimit_hz)
+            if not w:
+                raise ValueError("no non-silent audio windows to analyse")
+            p_ai = predict_p_ai(self.model, [m for _, _, m in w])
+            segs = [{"start": round(a, 2), "end": round(b, 2), "p_ai": float(p), "p_human": float(1 - p)} for (a, b, _), p in zip(w, p_ai)]
         mean = float(p_ai.mean())
         return {
             "model": self.status(), "windows": len(segs), "p_ai_mean": mean, "p_ai_max": float(p_ai.max()), "p_ai_median": float(np.median(p_ai)),

@@ -15,6 +15,7 @@ import { ago, VERDICT } from './lib/format';
 import { VerdictBanner, explain } from './components/VerdictBanner';
 import { AudioDetail } from './pages/Audio';
 import { Route, Routes } from 'react-router-dom';
+import { DemoPlayer, outcome } from './components/DemoPlayer';
 
 const wrap = (ui: ReactNode, path = '/') => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter initialEntries={[path]}><AuthProvider>{ui}</AuthProvider></MemoryRouter></QueryClientProvider>;
 const json = (body: any, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
@@ -150,6 +151,16 @@ describe('"Is this AI?" banner — always a direct answer, always matching the c
     render(<VerdictBanner d={{ ...base, isAi: false, aiScore: 0.2, verdict: 'manipulation_suspected', spliceCount: 2, calibrated: true }} />);
     expect(screen.getByTestId('verdict-headline')).toHaveTextContent('NO — NOT AI'); expect(screen.getByTestId('chip-edits')).toHaveTextContent('Possible edits (2)'); expect(screen.getByTestId('verdict-explain').textContent).toMatch(/^AI probability 20%/);
   });
+  it('flags edited/spliced audio as YES with the computed edit flag score, without calling it AI-generated', () => {
+    render(<VerdictBanner d={{ ...base, isAi: false, aiScore: 0.2, verdict: 'manipulation_suspected', spliceCount: 2, edited: true, editFlagScore: 0.78 }} />);
+    expect(screen.getByTestId('verdict-headline')).toHaveTextContent('YES — FLAGGED: EDITED / SPLICED');
+    expect(screen.getByTestId('verdict-score')).toHaveTextContent('78%'); expect(screen.getByText('Edit flag score')).toBeInTheDocument();
+    expect(screen.getByTestId('verdict-explain').textContent).toMatch(/not necessarily AI-generated.*below the 60% AI threshold/);
+  });
+  it('edited AND AI keeps the AI answer and score', () => {
+    render(<VerdictBanner d={{ ...base, isAi: true, aiScore: 0.97, edited: true, editFlagScore: 0.9, spliceCount: 1 }} />);
+    expect(screen.getByTestId('verdict-headline')).toHaveTextContent('YES — AI-GENERATED'); expect(screen.getByTestId('verdict-score')).toHaveTextContent('97%');
+  });
   it('explain() never claims a score when the model produced none', () => { expect(explain({ ...base, isAi: null, aiScore: null, modelAvailable: false })).toMatch(/AI model was unavailable/); });
 });
 
@@ -183,5 +194,64 @@ describe('audio result page', () => {
   it('lists splice times and shows an edits chip without changing the yes/no', async () => {
     mount(payload({ classification: { verdict: 'manipulation_suspected', isAi: false, aiScore: 0.3, modelScore: 0.3 }, result: { features: { ...payload().result.features, splice: [{ time: 7.2, score: 0.6, reason: 'step' }] } } }));
     expect(await screen.findByTestId('verdict-headline')).toHaveTextContent('NO — NOT AI'); expect(screen.getByTestId('chip-edits')).toBeInTheDocument(); expect(screen.getByText('1 found')).toBeInTheDocument(); expect(screen.getByText(/At 0:07/)).toBeInTheDocument();
+  });
+});
+
+
+describe('demo: Real.m4a then AI.mp3 — verdict only after each clip ends, score on screen, nothing numeric spoken', () => {
+  const analysis = (isAi: boolean | null, score: number | null) => ({ id: 'x', status: 'completed', models: [{ version: 'Whisper detector (run-whisper-3)' }], result: { classification: { isAi, aiScore: score, modelScore: score, aiThreshold: 0.6 } } });
+  const setup = (results: { real: any; ai: any }, clipsOk = true) => {
+    const instances: any[] = []; const spoken: string[] = [];
+    class FakeAudio { duration = 1; currentTime = 0; ontimeupdate: any; onended: any; onerror: any; onpause: any; constructor(public src: string) { instances.push(this); } play() { return Promise.resolve(); } pause() {} }
+    vi.stubGlobal('Audio', FakeAudio);
+    vi.stubGlobal('SpeechSynthesisUtterance', class { onend: any; onerror: any; constructor(public text: string) {} });
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { speak: (u: any) => { spoken.push(u.text); setTimeout(() => u.onend?.(), 0); }, cancel: () => {} } });
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      const u = String(url);
+      if (u.startsWith('/demo/')) return Promise.resolve(clipsOk ? new Response(new Blob(['x']), { status: 200, headers: { 'content-type': 'audio/mp4' } }) : new Response('nope', { status: 404, headers: { 'content-type': 'text/html' } }));
+      if (u.includes('/training/models')) return json({ active: { version: 'Whisper detector (run-whisper-3)' } });
+      if (u.endsWith('/api/audio') && init?.method === 'POST') return json({ analysisId: ++n === 1 ? 'a-real' : 'a-ai' });
+      if (u.includes('/api/audio/a-real')) return json(results.real);
+      if (u.includes('/api/audio/a-ai')) return json(results.ai);
+      return json({});
+    }));
+    return { instances, spoken };
+  };
+  beforeEach(() => { localStorage.clear(); });
+  it('plays Real.m4a, then says Human with the score only once it has finished; then AI.mp3 and says AI', async () => {
+    const { instances, spoken } = setup({ real: analysis(false, 0.003), ai: analysis(true, 0.97) });
+    render(wrap(<DemoPlayer />)); fireEvent.click(screen.getByTestId('demo-play'));
+    await waitFor(() => expect(instances.length).toBe(1)); expect(instances[0].src).toBe('/demo/real.m4a');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('demo-label-real')).toBeNull(); expect(spoken).toEqual([]);      // nothing announced while the clip is still playing
+    instances[0].onended();
+    await waitFor(() => expect(screen.getByTestId('demo-label-real')).toHaveTextContent('REAL — HUMAN VOICE'));
+    expect(screen.getByTestId('demo-score-real')).toHaveTextContent('<1%');
+    await waitFor(() => expect(instances.length).toBe(2)); expect(instances[1].src).toBe('/demo/ai.mp3');
+    expect(spoken).toEqual(['Human.']); expect(screen.queryByTestId('demo-label-ai')).toBeNull();
+    instances[1].onended();
+    await waitFor(() => expect(screen.getByTestId('demo-label-ai')).toHaveTextContent('FAKE — AI VOICE'));
+    expect(screen.getByTestId('demo-score-ai')).toHaveTextContent('97%');
+    await waitFor(() => expect(spoken).toEqual(['Human.', 'AI.'])); expect(spoken.join(' ')).not.toMatch(/\d|percent|score|threshold/i);   // no scores read out
+  });
+  it('reports what the detector actually computed, even when that is not what the file is', async () => {
+    const { instances } = setup({ real: analysis(true, 0.9), ai: analysis(false, 0.51) });
+    render(wrap(<DemoPlayer />)); fireEvent.click(screen.getByTestId('demo-play'));
+    await waitFor(() => expect(instances.length).toBe(1)); instances[0].onended();
+    await waitFor(() => expect(screen.getByTestId('demo-label-real')).toHaveTextContent('FAKE — AI VOICE'));   // never forced to match an expectation
+    await waitFor(() => expect(instances.length).toBe(2)); instances[1].onended();
+    await waitFor(() => expect(screen.getByTestId('demo-label-ai')).toHaveTextContent('REAL — HUMAN VOICE')); expect(screen.getByTestId('demo-score-ai')).toHaveTextContent('51%');
+  });
+  it('says so plainly when a clip file is missing', async () => {
+    const { instances } = setup({ real: analysis(false, 0.1), ai: analysis(true, 0.9) }, false);
+    render(wrap(<DemoPlayer />)); fireEvent.click(screen.getByTestId('demo-play'));
+    await waitFor(() => expect(instances.length).toBe(1)); instances[0].onended();
+    await waitFor(() => expect(screen.getByTestId('demo-error-real')).toHaveTextContent(/Real\.m4a is missing/));
+  });
+  it('outcome() only reflects the computed verdict', () => {
+    expect(outcome(analysis(true, 0.97))).toMatchObject({ kind: 'fake', word: 'AI.', score: 0.97 });
+    expect(outcome(analysis(false, 0.01))).toMatchObject({ kind: 'real', word: 'Human.' });
+    expect(outcome(analysis(null, null))).toMatchObject({ kind: 'unsure', word: "Can't tell." }); expect(outcome(null).kind).toBe('unsure');
   });
 });

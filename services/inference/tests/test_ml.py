@@ -193,3 +193,22 @@ def test_finetune_holdout_groups_go_only_to_test(dataset, tiny_model, tmp_path):
     m = json.loads((out / "manifest.json").read_text()); groups = lambda k: {Path(p).parent.name for p in m[k]}
     assert {"human-g0", "ai-g0"} <= groups("test") and not ({"human-g0", "ai-g0"} & (groups("train") | groups("val")))
     assert json.loads((out / "meta.json").read_text())["bandlimit_hz"] == 7500
+
+
+# ---- Whisper-feature detector helpers (no model download needed) ----
+def test_whisper_segments_skip_silence_and_cap():
+    from ml.whisper_feats import WSR, segments
+    rng = np.random.default_rng(0)
+    speech = (rng.standard_normal(WSR * 20) * 0.1).astype(np.float32)
+    assert len(segments(speech)) == 3                                   # 8 s + 8 s + 4 s
+    assert len(segments(speech, max_segments=2)) == 2                   # evenly picked, not just the first two
+    assert segments(np.zeros(WSR * 10, np.float32)) == []               # digital silence is skipped
+    tail = np.concatenate([speech[: WSR * 8], speech[: int(WSR * 0.8)]])
+    assert len(segments(tail)) == 1                                     # a sub-2 s tail is dropped
+
+
+def test_whisper_to_16k_length():
+    from ml.whisper_feats import to_16k
+    x = np.zeros(22050 * 3, np.float32)
+    assert abs(len(to_16k(x, 22050)) - 16000 * 3) <= 2
+    assert to_16k(np.zeros(16000, np.float32), 16000).shape == (16000,)

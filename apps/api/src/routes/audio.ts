@@ -36,13 +36,13 @@ export function audioRouter(ctx: AppContext) {
   }));
 
   const row = (a: any) => ({
-    id: a.id, status: a.status, verdict: a.verdict, isAi: a.is_ai === null || a.is_ai === undefined ? null : !!a.is_ai, aiScore: a.ai_score ?? null, riskScore: a.risk_score, modelScore: a.model_score, modelReliability: a.model_reliability,
+    id: a.id, status: a.status, verdict: a.verdict, isAi: a.is_ai === null || a.is_ai === undefined ? null : !!a.is_ai, aiScore: a.ai_score ?? null, editFlagScore: a.edit_flag ?? null, riskScore: a.risk_score, modelScore: a.model_score, modelReliability: a.model_reliability,
     durationMs: a.duration_ms, createdAt: a.created_at, finishedAt: a.finished_at, isDemo: !!a.is_demo,
     file: { id: a.audio_file_id, name: a.original_name, sizeBytes: a.size_bytes, investigationId: a.investigation_id },
   });
 
   r.get('/', wrap((req, res) => {
-    const rows = db.prepare(`SELECT a.*, json_extract(a.result,'$.classification.isAi') AS is_ai, json_extract(a.result,'$.classification.aiScore') AS ai_score, f.original_name, f.size_bytes, f.investigation_id FROM audio_analyses a JOIN audio_files f ON f.id=a.audio_file_id
+    const rows = db.prepare(`SELECT a.*, json_extract(a.result,'$.classification.isAi') AS is_ai, json_extract(a.result,'$.classification.aiScore') AS ai_score, json_extract(a.result,'$.classification.editFlagScore') AS edit_flag, f.original_name, f.size_bytes, f.investigation_id FROM audio_analyses a JOIN audio_files f ON f.id=a.audio_file_id
       WHERE f.organisation_id=? ORDER BY a.created_at DESC LIMIT 200`).all(req.user!.organisationId);
     res.json({ items: rows.map(row) });
   }));

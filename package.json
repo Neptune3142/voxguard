@@ -25,7 +25,8 @@
     "ml:finetune": "bash services/inference/ml.sh finetune",
     "test:ml": "cd services/inference && .venv/bin/python -m pytest -q -W ignore",
     "ml:activate": "bash services/inference/ml.sh activate",
-    "qa": "node scripts/qa.mjs"
+    "qa": "node scripts/qa.mjs",
+    "demo:check": "node scripts/demo-check.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.0.0",

@@ -25,6 +25,8 @@ npm run dev:lab        # API :4000 + web :5173 + inference :8001  (ALLOW_PRIVATE
 Open <http://localhost:5173> — **there is no sign-in**. ION runs in single-user *local mode* (API bound to `127.0.0.1`; still protected by a Host-header allowlist and CSRF token so other websites can't drive it). Set `AUTH_REQUIRED=true` in `.env` for multi-user use with login and roles.
 
 ### Two things to try first
+**Demo:** on the **Audio** page press **Play demo** — it plays `apps/web/public/demo/real.m4a`, and once it ends shows REAL/FAKE with the detector's AI score (and says "Human"/"AI"), then does the same for `ai.mp3`. The two clips are git-ignored (personal recordings) and are part of the training examples, so the demo shows the pipeline, not accuracy. `npm run demo:check` drives it in Chrome.
+
 
 **1 · Detect AI in your own voice / audio (microphone).** *Audio Intelligence → Record microphone → Start recording*, speak (or play a clip near the mic) for 5–30 s, *Stop*, review the playback, then **Detect AI**. ION records raw PCM (browser noise-suppression/AGC off so the artefacts aren't altered), converts it to WAV, and runs the full pipeline. You can also upload an MP4 or WAV. Caveat: re-recorded or room audio is lower reliability, and the result is a screening indicator, not proof.
 
@@ -46,6 +48,11 @@ Then **Evaluate** (how well does the current model separate your human/AI clips,
 
 *Training Data* also has: **Fine-tune a new model** (choose epochs and which groups to hold out for testing; runs as a background job with a live log and ends with an original→new comparison on groups the model never saw), a **Models** list (the original plus every trained run, each with its held-out numbers; **Activate** hot-swaps the model in the inference service — no restart — along with its preprocessing and calibration), and **per-group held-out results** after calibration. A new model is never activated automatically.
 `npm run qa` drives every page of the running app in headless Chrome at desktop and phone widths and fails on console errors, failed API calls, horizontal overflow, or serious/critical WCAG 2 A/AA accessibility violations (axe-core). Current result: 0 issues across 13 pages × 2 sizes. This proves the app is stable and accessible; it does not prove the detector is accurate.
+
+### The Whisper-feature detector (the model that works best)
+`run-whisper-2` uses the frozen encoder of [OpenAI Whisper](https://github.com/openai/whisper) as a feature extractor (mean+std of the middle layers over 8 s segments) with a small linear classifier on top. Whisper was trained on ~680k hours of real speech, so it generalises to new voices and generators far better than the small CNN does from a few hundred clips.
+- Train/evaluate: `./ml.sh fetch_hf_deepfake --limit-per-group 70` (public CC-BY neural-TTS + human data), then `./ml.sh whisper_train` (cross-validation by group, a named hold-out test, then saves `models/run-whisper-N`). Activate it under **Training Data → Models**.
+- **Measured on generators/speakers it never trained on** (threshold 0.60): ElevenLabs caught 87% clean / 74% through a speaker→mic; Kokoro 78% / 69%; real people wrongly flagged 0–8%. Cross-validated: ~90% of AI caught at ~5–6% of humans wrongly flagged. That is **not 100%** and will be worse on voices/recording setups unlike the training data — add your own clips under Training Data and retrain.
 
 ### Reading a result
 

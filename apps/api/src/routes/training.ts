@@ -92,10 +92,11 @@ export function trainingRouter(ctx: AppContext) {
   const modelsDir = path.join(config.ML_DIR, 'models'); const RUN = /^run-[a-z0-9-]{1,40}$/;
   const readJson = (f: string) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
   const activeName = async () => { const st = (await ctx.models.statuses())[0]; const m = st?.version.match(/\((run-[a-z0-9-]+)\)/); return { name: !st?.available ? 'unavailable' : m ? m[1] : 'original', version: st?.version ?? 'unknown', available: !!st?.available }; };   // never claim a model is active while the service is down
+  const modelFile = (n: string) => ['model.keras', 'clf.npz'].map((f) => path.join(modelsDir, n, f)).find((f) => fs.existsSync(f)) ?? null;   // CNN weights, or Whisper-feature classifier
   r.get('/models', wrap(async (_req, res) => {
     const active = await activeName();
-    const runs = fs.existsSync(modelsDir) ? fs.readdirSync(modelsDir).filter((n) => RUN.test(n) && fs.existsSync(path.join(modelsDir, n, 'model.keras'))).sort().reverse() : [];
-    const items = runs.map((name) => { const rep = readJson(path.join(modelsDir, name, 'report.json')) ?? {}; return { name, created: rep.created ?? null, active: active.name === name, fromScratch: !!rep.from_scratch, bandlimitHz: rep.bandlimit_hz ?? null, holdoutGroups: rep.holdout_groups ?? [], data: rep.data ? { human: rep.data.human?.clips, ai: rep.data.ai?.clips } : null, splitClips: rep.split_clips ?? null, bestValAuc: rep.best_val_window_auc ?? null, test: rep.test ?? null }; });
+    const runs = fs.existsSync(modelsDir) ? fs.readdirSync(modelsDir).filter((n) => RUN.test(n) && modelFile(n) !== null).sort().reverse() : [];
+    const items = runs.map((name) => { const rep = readJson(path.join(modelsDir, name, 'report.json')) ?? {}; return { name, kind: modelFile(name)?.endsWith('clf.npz') ? 'whisper' : 'cnn', cvAuc: rep.cv_auc ?? null, created: rep.created ?? null, active: active.name === name, fromScratch: !!rep.from_scratch, bandlimitHz: rep.bandlimit_hz ?? null, holdoutGroups: rep.holdout_groups ?? [], data: rep.data ? { human: rep.data.human?.clips, ai: rep.data.ai?.clips } : null, splitClips: rep.split_clips ?? null, bestValAuc: rep.best_val_window_auc ?? null, test: rep.test ?? null }; });
     res.json({ active, items: [{ name: 'original', created: null, active: active.name === 'original', original: true }, ...items] });
   }));
   r.post('/models/activate', canWrite, wrap(async (req, res) => {
@@ -103,7 +104,7 @@ export function trainingRouter(ctx: AppContext) {
     if (job.state === 'running') throw conflict('A training task is running; wait for it to finish');
     const file = path.join(modelsDir, 'active.json');
     if (b.name === 'original') fs.rmSync(file, { force: true });
-    else { const m = path.resolve(modelsDir, b.name, 'model.keras'); if (!m.startsWith(path.resolve(modelsDir) + path.sep) || !fs.existsSync(m)) throw notFound('Model not found'); fs.mkdirSync(modelsDir, { recursive: true }); fs.writeFileSync(file, JSON.stringify({ path: m })); }
+    else { const mf = RUN.test(b.name) ? modelFile(b.name) : null; const m = mf ? path.resolve(mf) : ''; if (!m || !m.startsWith(path.resolve(modelsDir) + path.sep)) throw notFound('Model not found'); fs.mkdirSync(modelsDir, { recursive: true }); fs.writeFileSync(file, JSON.stringify({ path: m })); }
     const swapped = (await Promise.all(ctx.models.adapters.map((a) => a.reloadModel?.() ?? Promise.resolve(false)))).every(Boolean);
     audit(ctx.db, req, 'training.model_activated', 'training', b.name, { hotSwapped: swapped });
     res.json({ active: await activeName(), hotSwapped: swapped, note: swapped ? undefined : 'Saved, but the model service did not confirm the switch. Restart it to apply.' });

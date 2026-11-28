@@ -22,6 +22,10 @@ export interface Classification {
   isAi: boolean | null;
   /** True when the score is within 10 points of the AI threshold, i.e. the yes/no is a close call. */
   borderline: boolean;
+  /** Cut/splice discontinuities strong enough to flag (manipulation score >= 0.5). Independent of isAi: edited audio need not be AI-generated. */
+  edited: boolean;
+  /** 0.60-1.00, computed deterministically from splice strength (0.5 -> 60%, 1.0 -> 100%); null when not edited. Same file => same number. */
+  editFlagScore: number | null;
   aiThreshold: number; humanThreshold: number;
   aiScore: number | null;                 // the score the verdict compared with the threshold (calibrated probability if active, else raw model score)
   verdict: Verdict; verdictLabel: string;
@@ -83,6 +87,8 @@ export function classify(f: FeatureResult, model: ModelOutcome, th: Thresholds =
   // ---- the yes/no answer: one cut at the AI threshold on the model score
   // Without a model score there is NO yes/no answer: the forensic heuristics alone are unvalidated and must not decide it.
   const isAi: boolean | null = m !== null ? m >= th.aiThreshold : null;
+  const edited = manip >= 0.5;
+  const editFlagScore = edited ? +Math.min(1, 0.6 + 0.8 * (manip - 0.5)).toFixed(2) : null;
   const borderline = m !== null && Math.abs(Math.round(m * 100) - Math.round(th.aiThreshold * 100)) < 10;   // whole percentage points, so 0.7 vs 0.6 is not a float-rounding accident
 
   // ---- risk indicator
@@ -118,7 +124,7 @@ export function classify(f: FeatureResult, model: ModelOutcome, th: Thresholds =
 
   const summary = `${VERDICT_LABEL[verdict]} — risk indicator ${riskScore}/100, analysis reliability ${level}. ${why.join(' ')}`;
   return {
-    verdict, verdictLabel: VERDICT_LABEL[verdict], riskScore, isAi, borderline, aiThreshold: th.aiThreshold, humanThreshold: th.humanThreshold, aiScore: m, aiProbability: useCal ? pCal : null,
+    verdict, verdictLabel: VERDICT_LABEL[verdict], riskScore, isAi, borderline, edited, editFlagScore, aiThreshold: th.aiThreshold, humanThreshold: th.humanThreshold, aiScore: m, aiProbability: useCal ? pCal : null,
     modelScore: raw, modelReliability: { level, score: rel, factors }, heuristicScore: h, manipulationScore: +manip.toFixed(2),
     evidence, suspiciousSegments: segs.sort((a, b) => a.start - b.start), limitations, recommendations, summary,
   };

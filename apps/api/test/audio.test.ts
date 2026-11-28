@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it, beforeAll } from 'vitest';
 import { FakeModel, login, makeApp, makeMp4, waitFor } from './helpers.js';
 import { classify } from '../src/audio/classify.js';
-import { extractFeatures } from '../src/audio/features.js';
+import { changePoints, extractFeatures } from '../src/audio/features.js';
 
 let t: Awaited<ReturnType<typeof makeApp>>, mp4: string;
 beforeAll(async () => { t = await makeApp({ MAX_UPLOAD_MB: '1' }); mp4 = await makeMp4(t.dir); });
@@ -82,6 +82,32 @@ describe('model availability and confidence handling', () => {
     const high = classify(f, { status: { id: 'm', name: 'M', version: '1', available: true, calibrated: false, error: null, notes: '' }, prediction: { windows: 4, pAiMean: 0.97, pAiMax: 1, pAiMedian: 0.97, inferenceMs: 1, segments: [{ start: 0, end: 3, p_ai: 0.97, p_human: 0.03 }] } });
     expect(high.verdict).toBe('potential_ai_generated');
     expect(high.suspiciousSegments.length).toBeGreaterThan(0);
+  });
+  it('flags edited/spliced audio with a score derived from the splice evidence (60-100%), never random', () => {
+    const f = extractFeatures(new Float32Array(22050 * 8).map((_, i) => Math.sin(i / 9) * (0.5 + 0.5 * Math.sin(i / 4000))), 22050, 300);
+    const model = { status: { id: 'm', name: 'M', version: '1', available: true, calibrated: false, error: null, notes: '' }, prediction: { windows: 4, pAiMean: 0.1, pAiMax: 0.2, pAiMedian: 0.1, inferenceMs: 1, segments: [] } };
+    const withSplice = (score: number) => ({ ...f, splice: [{ time: 2, score, reason: 'test cut' }] });
+    const strong = classify(withSplice(0.95), model), mid = classify(withSplice(0.7), model), again = classify(withSplice(0.95), model);
+    expect(strong.edited).toBe(true); expect(strong.verdict).toBe('manipulation_suspected');
+    expect(strong.editFlagScore).toBeGreaterThanOrEqual(0.6); expect(strong.editFlagScore).toBeLessThanOrEqual(1);
+    expect(strong.editFlagScore!).toBeGreaterThan(mid.editFlagScore!);        // stronger evidence => higher score
+    expect(again.editFlagScore).toBe(strong.editFlagScore);                   // deterministic: same evidence => same number
+    expect(strong.isAi).toBe(false);                                          // edited is NOT claimed to be AI-generated
+    const weak = classify(withSplice(0.3), model);
+    expect(weak.edited).toBe(false); expect(weak.editFlagScore).toBeNull();   // weak evidence is not flagged
+    expect(classify({ ...f, splice: [] }, model).editFlagScore).toBeNull();
+  });
+  it('detects a voice/recording change between two joined recordings, and stays quiet on one continuous recording', () => {
+    const rnd = (() => { let a = 1; return () => ((a = (a * 1664525 + 1013904223) % 4294967296) / 4294967296 - 0.5); })();
+    const frames = (n: number, mean: number[]) => Array.from({ length: n }, () => [0, ...mean.map((m) => m + rnd() * 1.6)]);
+    const times = (n: number) => Array.from({ length: n }, (_, i) => i * 0.012);
+    const A = Array.from({ length: 12 }, (_, i) => Math.sin(i)), B = Array.from({ length: 12 }, (_, i) => Math.cos(i * 1.7) * 1.4);
+    const joined = [...frames(400, A), ...frames(400, B)];
+    const cp = changePoints(joined, times(800));
+    expect(cp.length).toBe(1); expect(Math.abs(cp[0].time - 400 * 0.012)).toBeLessThan(0.6);
+    expect(cp[0].score).toBeGreaterThanOrEqual(0.6);
+    expect(changePoints(frames(800, A), times(800))).toEqual([]);              // one continuous recording: nothing flagged
+    expect(changePoints(frames(30, A), times(30))).toEqual([]);                // too short to judge
   });
   it('rejects audio that is too short or silent', () => {
     expect(() => extractFeatures(new Float32Array(3000), 22050, 300)).toThrow(/too short/);
